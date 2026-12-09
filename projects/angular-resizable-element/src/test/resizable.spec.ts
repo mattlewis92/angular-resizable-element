@@ -812,6 +812,8 @@ describe('resizable directive', () => {
       bottom: 350,
     };
 
+    afterEach(() => sinon.restore());
+
     function startDrag(handle: Element, buttons: number) {
       triggerDomEvent('mousedown', handle, {
         clientX: 100,
@@ -848,7 +850,7 @@ describe('resizable directive', () => {
       expect(document.body.style.cursor).to.equal('');
     });
 
-    it('should keep resizing on moves with no button when the mousedown reported none', () => {
+    it('should keep resizing on moves with no button when no move has reported one', () => {
       const fixture: ComponentFixture<TestComponent> = createComponent();
       const handle = fixture.nativeElement.querySelector('.resize-handle-left');
       startDrag(handle, 0);
@@ -864,16 +866,32 @@ describe('resizable directive', () => {
       expect(fixture.componentInstance.resizeEnd).not.to.have.been.called;
     });
 
+    it('should keep resizing when only the mousedown reported a button, as CDP input without buttons on moves does', () => {
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle = fixture.nativeElement.querySelector('.resize-handle-left');
+      triggerDomEvent('mousedown', handle, {
+        clientX: 100,
+        clientY: 210,
+        buttons: 1,
+      });
+      triggerDomEvent('mousemove', handle, {
+        clientX: 99,
+        clientY: 210,
+        buttons: 0,
+      });
+      expect(fixture.componentInstance.resizing).to.have.been.calledWith({
+        edges: { left: -1 },
+        rectangle: lastRectangle,
+      });
+      expect(fixture.componentInstance.resizeEnd).not.to.have.been.called;
+    });
+
     it('should end the resize when the window loses focus', () => {
       const fixture: ComponentFixture<TestComponent> = createComponent();
       const handle = fixture.nativeElement.querySelector('.resize-handle-left');
-      const hasFocus = sinon.stub(document, 'hasFocus').returns(false);
-      try {
-        startDrag(handle, 1);
-        window.dispatchEvent(new Event('blur'));
-      } finally {
-        hasFocus.restore();
-      }
+      sinon.stub(document, 'hasFocus').returns(false);
+      startDrag(handle, 1);
+      window.dispatchEvent(new Event('blur'));
       expect(fixture.componentInstance.resizeEnd).to.have.been.calledOnceWith({
         edges: { left: -1 },
         rectangle: lastRectangle,
@@ -883,88 +901,149 @@ describe('resizable directive', () => {
     it('should keep resizing when focus moves into an iframe on the page', () => {
       const fixture: ComponentFixture<TestComponent> = createComponent();
       const handle = fixture.nativeElement.querySelector('.resize-handle-left');
-      const hasFocus = sinon.stub(document, 'hasFocus').returns(true);
-      try {
-        startDrag(handle, 1);
-        window.dispatchEvent(new Event('blur'));
-      } finally {
-        hasFocus.restore();
-      }
-      expect(fixture.componentInstance.resizeEnd).not.to.have.been.called;
-    });
-
-    it('should capture the pointer on the handle so a release over an iframe still reaches the page', () => {
-      const fixture: ComponentFixture<TestComponent> = createComponent();
-      const handle: HTMLElement = fixture.nativeElement.querySelector(
-        '.resize-handle-left',
-      );
-      const setPointerCapture = sinon.stub(handle, 'setPointerCapture');
-      handle.dispatchEvent(
-        new PointerEvent('pointerdown', {
-          bubbles: true,
-          button: 0,
-          buttons: 1,
-          pointerId: 7,
-          pointerType: 'mouse',
-        }),
-      );
-      expect(setPointerCapture).to.have.been.calledOnceWith(7);
-    });
-
-    it('should not capture a touch or pen pointer, or a secondary button', () => {
-      const fixture: ComponentFixture<TestComponent> = createComponent();
-      const handle: HTMLElement = fixture.nativeElement.querySelector(
-        '.resize-handle-left',
-      );
-      const setPointerCapture = sinon.stub(handle, 'setPointerCapture');
-      [
-        { pointerType: 'touch', button: 0 },
-        { pointerType: 'pen', button: 0 },
-        { pointerType: 'mouse', button: 2 },
-      ].forEach((init) =>
-        handle.dispatchEvent(
-          new PointerEvent('pointerdown', { bubbles: true, ...init }),
-        ),
-      );
-      expect(setPointerCapture).not.to.have.been.called;
-    });
-
-    it('should still resize when the pointer cannot be captured', () => {
-      const fixture: ComponentFixture<TestComponent> = createComponent();
-      const handle: HTMLElement = fixture.nativeElement.querySelector(
-        '.resize-handle-left',
-      );
-      sinon
-        .stub(handle, 'setPointerCapture')
-        .throws(new DOMException('No active pointer', 'NotFoundError'));
-      expect(() =>
-        handle.dispatchEvent(
-          new PointerEvent('pointerdown', {
-            bubbles: true,
-            button: 0,
-            pointerType: 'mouse',
-          }),
-        ),
-      ).not.to.throw();
+      sinon.stub(document, 'hasFocus').returns(true);
       startDrag(handle, 1);
-      expect(fixture.componentInstance.resizing).to.have.been.calledWith({
-        edges: { left: -1 },
-        rectangle: lastRectangle,
-      });
+      window.dispatchEvent(new Event('blur'));
+      expect(fixture.componentInstance.resizeEnd).not.to.have.been.called;
     });
 
     it('should not listen for window blur outside the browser', () => {
       TestBed.overrideProvider(PLATFORM_ID, { useValue: 'server' });
       const fixture: ComponentFixture<TestComponent> = createComponent();
       const handle = fixture.nativeElement.querySelector('.resize-handle-left');
-      const hasFocus = sinon.stub(document, 'hasFocus').returns(false);
-      try {
-        startDrag(handle, 1);
-        window.dispatchEvent(new Event('blur'));
-      } finally {
-        hasFocus.restore();
-      }
+      sinon.stub(document, 'hasFocus').returns(false);
+      startDrag(handle, 1);
+      window.dispatchEvent(new Event('blur'));
       expect(fixture.componentInstance.resizeEnd).not.to.have.been.called;
+      triggerDomEvent('mouseup', handle, { clientX: 99, clientY: 210 });
+      expect(document.body.style.cursor).to.equal('');
+    });
+  });
+
+  describe('pointer capture', () => {
+    let fixture: ComponentFixture<TestComponent>;
+    let handle: HTMLElement;
+    let setPointerCapture: sinon.SinonStub;
+
+    function pointer(
+      type: string,
+      target: EventTarget,
+      init: PointerEventInit = {},
+    ) {
+      target.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          button: 0,
+          pointerId: 7,
+          pointerType: 'mouse',
+          ...init,
+        }),
+      );
+    }
+
+    function pressAndMove() {
+      pointer('pointerdown', handle, { buttons: 1 });
+      pointer('pointermove', document, { buttons: 1, button: -1 });
+    }
+
+    beforeEach(() => {
+      fixture = createComponent();
+      handle = fixture.nativeElement.querySelector('.resize-handle-left');
+      setPointerCapture = sinon.stub(handle, 'setPointerCapture');
+    });
+
+    afterEach(() => sinon.restore());
+
+    it('should capture the pointer on the handle once the press moves, so a release over an iframe still reaches the page', () => {
+      pointer('pointerdown', handle, { buttons: 1 });
+      expect(setPointerCapture).not.to.have.been.called;
+      pointer('pointermove', document, { buttons: 1, button: -1 });
+      expect(setPointerCapture).to.have.been.calledOnceWith(7);
+    });
+
+    it('should leave a click without movement uncaptured, so controls inside the handle still get it', () => {
+      pointer('pointerdown', handle, { buttons: 1 });
+      pointer('pointerup', handle);
+      pointer('pointermove', document, { buttons: 1, button: -1 });
+      expect(setPointerCapture).not.to.have.been.called;
+    });
+
+    it('should not capture a touch or pen pointer, or a secondary button', () => {
+      [
+        { pointerType: 'touch' },
+        { pointerType: 'pen' },
+        { pointerType: 'mouse', button: 2 },
+      ].forEach((init) => {
+        pointer('pointerdown', handle, { buttons: 1, ...init });
+        pointer('pointermove', document, { buttons: 1, button: -1, ...init });
+      });
+      expect(setPointerCapture).not.to.have.been.called;
+    });
+
+    it('should release the capture on a move with no button held', () => {
+      sinon.stub(handle, 'hasPointerCapture').returns(true);
+      const releasePointerCapture = sinon.stub(handle, 'releasePointerCapture');
+      pressAndMove();
+      pointer('pointermove', handle, { buttons: 0, button: -1 });
+      expect(releasePointerCapture).to.have.been.calledOnceWith(7);
+    });
+
+    it('should release the capture when the handle is destroyed mid-drag', () => {
+      sinon.stub(handle, 'hasPointerCapture').returns(true);
+      const releasePointerCapture = sinon.stub(handle, 'releasePointerCapture');
+      pressAndMove();
+      fixture.componentInstance.resizeEdges = {};
+      fixture.detectChanges();
+      expect(releasePointerCapture).to.have.been.calledOnceWith(7);
+    });
+
+    it('should not report an error when the pointer cannot be captured', () => {
+      setPointerCapture.throws(
+        new DOMException('No active pointer', 'NotFoundError'),
+      );
+      const errors: unknown[] = [];
+      const onError = (event: ErrorEvent) => errors.push(event.error);
+      window.addEventListener('error', onError);
+      try {
+        pressAndMove();
+      } finally {
+        window.removeEventListener('error', onError);
+      }
+      expect(setPointerCapture).to.have.been.calledOnce;
+      expect(errors).to.deep.equal([]);
+    });
+
+    describe('the click after a captured drag', () => {
+      let resizableClick: sinon.SinonSpy;
+
+      beforeEach(() => {
+        resizableClick = sinon.spy();
+        fixture.componentInstance.resizable[
+          'elm'
+        ].nativeElement.addEventListener('click', resizableClick);
+      });
+
+      function releaseOver(element: Element) {
+        sinon.stub(document, 'elementFromPoint').returns(element);
+        pressAndMove();
+        pointer('pointerup', handle);
+      }
+
+      it('should be dropped when the release is not over the handle', async () => {
+        releaseOver(document.body);
+        handle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        expect(resizableClick).not.to.have.been.called;
+
+        await new Promise((resolve) => setTimeout(resolve));
+        handle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        expect(resizableClick).to.have.been.calledOnce;
+      });
+
+      it('should still reach the page when the release is over the handle', () => {
+        releaseOver(handle);
+        handle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        expect(resizableClick).to.have.been.calledOnce;
+      });
     });
   });
 

@@ -58,7 +58,7 @@ export class ResizeHandleDirective implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.zone.runOutsideAngular(() => {
       this.listenOnTheHost<PointerEvent>('pointerdown').subscribe((event) => {
-        this.capturePointer(event);
+        this.trackPointer(event);
       });
 
       this.listenOnTheHost<MouseEvent>('mousedown').subscribe((event) => {
@@ -94,6 +94,7 @@ export class ResizeHandleDirective implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.destroy$.next();
     this.unsubscribeEventListeners();
+    this.stopTrackingPointer();
   }
 
   /**
@@ -137,7 +138,6 @@ export class ResizeHandleDirective implements OnInit, OnDestroy {
       clientX,
       clientY,
       edges: this.resizeEdges,
-      buttons: isTouchEvent(event) ? undefined : (event as MouseEvent).buttons,
     });
   }
 
@@ -172,21 +172,61 @@ export class ResizeHandleDirective implements OnInit, OnDestroy {
   }
 
   /**
-   * Routes the rest of the drag to the handle, so a release over an iframe
-   * still reaches this document as a `mouseup` instead of going to the iframe.
+   * Captures the pointer on the handle once a press starts to move, so a
+   * release over an iframe still reaches this document as a `mouseup` instead
+   * of going to the iframe. Waiting for movement leaves a plain click on the
+   * handle, or on a control inside it, with its usual target.
    */
-  private capturePointer(event: PointerEvent): void {
-    if (event.pointerType !== 'mouse' || event.button !== 0) {
+  private trackPointer(down: PointerEvent): void {
+    this.stopTrackingPointer();
+    if (down.pointerType !== 'mouse' || down.button !== 0) {
       return;
     }
-    try {
-      (this.element.nativeElement as HTMLElement).setPointerCapture(
-        event.pointerId,
-      );
-    } catch {
-      // A synthetic pointerdown carries no active pointer id, so it can't be captured.
-    }
+    const handle: HTMLElement = this.element.nativeElement;
+    const { pointerId } = down;
+    let captured = false;
+
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) {
+        return;
+      }
+      if (event.buttons === 0) {
+        // The release was lost; don't leave later moves routed to the handle.
+        this.stopTrackingPointer();
+      } else if (!captured) {
+        captured = capture(handle, pointerId);
+      }
+    };
+    const onUp = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) {
+        return;
+      }
+      if (captured && !isOver(handle, event)) {
+        // Captured, the click that follows targets the handle and would
+        // bubble through the resizable; without capture it would not have.
+        swallowNextClickOn(handle);
+      }
+      // The browser releases the capture itself after this event, which keeps
+      // the matching mouseup routed to the handle.
+      captured = false;
+      this.stopTrackingPointer();
+    };
+
+    const unlisten = [
+      this.renderer.listen('document', 'pointermove', onMove),
+      this.renderer.listen('document', 'pointerup', onUp),
+      this.renderer.listen('document', 'pointercancel', onUp),
+    ];
+    this.stopTrackingPointer = () => {
+      unlisten.forEach((remove) => remove());
+      if (captured && handle.hasPointerCapture(pointerId)) {
+        handle.releasePointerCapture(pointerId);
+      }
+      this.stopTrackingPointer = noop;
+    };
   }
+
+  private stopTrackingPointer: () => void = noop;
 
   private unsubscribeEventListeners(): void {
     Object.keys(this.eventListeners).forEach((type) => {
@@ -200,4 +240,42 @@ export class ResizeHandleDirective implements OnInit, OnDestroy {
       takeUntil(this.destroy$),
     );
   }
+}
+
+function noop(): void {}
+
+function capture(element: HTMLElement, pointerId: number): boolean {
+  try {
+    element.setPointerCapture(pointerId);
+    return true;
+  } catch {
+    // A synthetic pointer event carries no active pointer id, so it can't be captured.
+    return false;
+  }
+}
+
+function isOver(element: HTMLElement, event: PointerEvent): boolean {
+  const hit = element.ownerDocument.elementFromPoint(
+    event.clientX,
+    event.clientY,
+  );
+  return !!hit && element.contains(hit);
+}
+
+function swallowNextClickOn(element: HTMLElement): void {
+  const view = element.ownerDocument.defaultView;
+  if (!view) {
+    return;
+  }
+  const onClick = (event: MouseEvent) => {
+    if (event.target instanceof Node && element.contains(event.target)) {
+      event.stopImmediatePropagation();
+      event.preventDefault();
+    }
+  };
+  view.addEventListener('click', onClick, { capture: true, once: true });
+  // The click comes in the same task as the pointerup, if it comes at all.
+  view.setTimeout(() =>
+    view.removeEventListener('click', onClick, { capture: true }),
+  );
 }

@@ -277,7 +277,6 @@ export class ResizableDirective implements OnInit, OnDestroy {
     clientX: number;
     clientY: number;
     edges?: Edges;
-    buttons?: number;
   }>();
 
   /**
@@ -328,7 +327,6 @@ export class ResizableDirective implements OnInit, OnDestroy {
       clientX: number;
       clientY: number;
       edges?: Edges;
-      buttons?: number;
     }> = merge(this.pointerEventListeners.pointerDown, this.mousedown);
 
     const mousemove$ = merge(
@@ -348,28 +346,36 @@ export class ResizableDirective implements OnInit, OnDestroy {
       startingRect: BoundingRectangle;
       currentRect: BoundingRectangle;
       clonedNode?: HTMLElement;
-      pressedWithButton: boolean;
+      sawButtonHeld: boolean;
     } | null;
 
     // A mouseup can go missing: a trackpad lift the browser never reports, or
     // a release outside the window. Without these the drag stays live and
-    // keeps resizing on every later move.
+    // keeps resizing on every later move. Subscribed for the directive's
+    // lifetime, not per drag, so a buttonless move ends the drag before the
+    // drag's own move subscription can apply it as a resize.
     const releasedWithoutMouseup$ = merge(
-      // Only once mousedown reported a held button, so a synthetic drag that
-      // leaves `buttons` at 0 still resizes.
-      mousemove$.pipe(
-        filter(
-          ({ event }) =>
-            !!currentResize?.pressedWithButton &&
-            !isTouchEvent(event) &&
-            (event as MouseEvent).buttons === 0,
-        ),
-      ),
+      mousemove$.pipe(filter(({ event }) => isButtonlessMoveAfterHeld(event))),
       this.windowBlur().pipe(
         // Focus moving into an iframe blurs the window but keeps this document focused.
         filter(() => !!currentResize && !this.document.hasFocus()),
       ),
-    );
+    ).pipe(share());
+
+    // Only after a move in this drag reported a held button: synthetic events
+    // and automation that leave `buttons` at 0 on every move keep resizing.
+    function isButtonlessMoveAfterHeld(
+      event: MouseEvent | TouchEvent,
+    ): boolean {
+      if (!currentResize || isTouchEvent(event)) {
+        return false;
+      }
+      if ((event as MouseEvent).buttons !== 0) {
+        currentResize.sawButtonHeld = true;
+        return false;
+      }
+      return currentResize.sawButtonHeld;
+    }
 
     const mouseup$ = merge(
       this.pointerEventListeners.pointerUp,
@@ -572,15 +578,15 @@ export class ResizableDirective implements OnInit, OnDestroy {
 
     mousedown$
       .pipe(
-        map(({ edges, buttons }) => {
-          return { edges: edges || {}, buttons };
+        map(({ edges }) => {
+          return edges || {};
         }),
-        filter(({ edges }) => {
+        filter((edges: Edges) => {
           return Object.keys(edges).length > 0;
         }),
         takeUntil(this.destroy$),
       )
-      .subscribe(({ edges, buttons }) => {
+      .subscribe((edges: Edges) => {
         if (currentResize) {
           removeGhostElement();
         }
@@ -592,7 +598,7 @@ export class ResizableDirective implements OnInit, OnDestroy {
           edges,
           startingRect,
           currentRect: startingRect,
-          pressedWithButton: !!buttons,
+          sawButtonHeld: false,
         };
         const resizeCursors = getResizeCursors();
         const cursor = getResizeCursor(currentResize.edges, resizeCursors);
@@ -699,16 +705,9 @@ export class ResizableDirective implements OnInit, OnDestroy {
   }
 
   private windowBlur(): Observable<Event> {
-    if (!isPlatformBrowser(this.platformId)) {
-      return EMPTY;
-    }
-    return new Observable<Event>((observer) =>
-      this.zone.runOutsideAngular(() =>
-        this.renderer.listen('window', 'blur', (event: Event) =>
-          observer.next(event),
-        ),
-      ),
-    );
+    return isPlatformBrowser(this.platformId)
+      ? this.pointerEventListeners.windowBlur
+      : EMPTY;
   }
 
   private setElementClass(elm: ElementRef, name: string, add: boolean): void {
@@ -727,6 +726,8 @@ class PointerEventListeners {
 
   public pointerUp: Observable<PointerEventCoordinate>;
 
+  public windowBlur: Observable<Event>;
+
   private static instance: PointerEventListeners;
 
   public static getInstance(
@@ -743,6 +744,14 @@ class PointerEventListeners {
   }
 
   constructor(renderer: Renderer2, zone: NgZone) {
+    this.windowBlur = new Observable<Event>((observer) =>
+      zone.runOutsideAngular(() =>
+        renderer.listen('window', 'blur', (event: Event) =>
+          observer.next(event),
+        ),
+      ),
+    ).pipe(share());
+
     this.pointerDown = new Observable(
       (observer: Observer<PointerEventCoordinate>) => {
         let unsubscribeMouseDown: () => void;
