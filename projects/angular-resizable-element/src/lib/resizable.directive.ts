@@ -699,13 +699,12 @@ export class ResizableDirective implements OnInit, OnDestroy {
   }
 
   private windowBlur(): Observable<Event> {
-    const view = this.document.defaultView;
-    if (!isPlatformBrowser(this.platformId) || !view) {
+    if (!isPlatformBrowser(this.platformId)) {
       return EMPTY;
     }
     return new Observable<Event>((observer) =>
       this.zone.runOutsideAngular(() =>
-        this.renderer.listen(view, 'blur', (event: Event) =>
+        this.renderer.listen('window', 'blur', (event: Event) =>
           observer.next(event),
         ),
       ),

@@ -176,16 +176,13 @@ export class ResizeHandleDirective implements OnInit, OnDestroy {
    * still reaches this document as a `mouseup` instead of going to the iframe.
    */
   private capturePointer(event: PointerEvent): void {
-    const element: HTMLElement = this.element.nativeElement;
-    if (
-      event.pointerType !== 'mouse' ||
-      event.button !== 0 ||
-      typeof element.setPointerCapture !== 'function'
-    ) {
+    if (event.pointerType !== 'mouse' || event.button !== 0) {
       return;
     }
     try {
-      element.setPointerCapture(event.pointerId);
+      (this.element.nativeElement as HTMLElement).setPointerCapture(
+        event.pointerId,
+      );
     } catch {
       // A synthetic pointerdown carries no active pointer id, so it can't be captured.
     }

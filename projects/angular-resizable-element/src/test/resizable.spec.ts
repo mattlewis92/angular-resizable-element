@@ -1,4 +1,4 @@
-import { Component, ElementRef, ViewChild } from '@angular/core';
+import { Component, ElementRef, PLATFORM_ID, ViewChild } from '@angular/core';
 import {
   ResizableDirective,
   Edges,
@@ -909,6 +909,62 @@ describe('resizable directive', () => {
         }),
       );
       expect(setPointerCapture).to.have.been.calledOnceWith(7);
+    });
+
+    it('should not capture a touch or pen pointer, or a secondary button', () => {
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle: HTMLElement = fixture.nativeElement.querySelector(
+        '.resize-handle-left',
+      );
+      const setPointerCapture = sinon.stub(handle, 'setPointerCapture');
+      [
+        { pointerType: 'touch', button: 0 },
+        { pointerType: 'pen', button: 0 },
+        { pointerType: 'mouse', button: 2 },
+      ].forEach((init) =>
+        handle.dispatchEvent(
+          new PointerEvent('pointerdown', { bubbles: true, ...init }),
+        ),
+      );
+      expect(setPointerCapture).not.to.have.been.called;
+    });
+
+    it('should still resize when the pointer cannot be captured', () => {
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle: HTMLElement = fixture.nativeElement.querySelector(
+        '.resize-handle-left',
+      );
+      sinon
+        .stub(handle, 'setPointerCapture')
+        .throws(new DOMException('No active pointer', 'NotFoundError'));
+      expect(() =>
+        handle.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            bubbles: true,
+            button: 0,
+            pointerType: 'mouse',
+          }),
+        ),
+      ).not.to.throw();
+      startDrag(handle, 1);
+      expect(fixture.componentInstance.resizing).to.have.been.calledWith({
+        edges: { left: -1 },
+        rectangle: lastRectangle,
+      });
+    });
+
+    it('should not listen for window blur outside the browser', () => {
+      TestBed.overrideProvider(PLATFORM_ID, { useValue: 'server' });
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle = fixture.nativeElement.querySelector('.resize-handle-left');
+      const hasFocus = sinon.stub(document, 'hasFocus').returns(false);
+      try {
+        startDrag(handle, 1);
+        window.dispatchEvent(new Event('blur'));
+      } finally {
+        hasFocus.restore();
+      }
+      expect(fixture.componentInstance.resizeEnd).not.to.have.been.called;
     });
   });
 
