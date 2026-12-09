@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [8.0.4](https://github.com/mattlewis92/angular-resizable-element/compare/v8.0.3...v8.0.4) (2026-12-09)
+
+
+### Bug Fixes
+
+* end the resize when the mouseup never reaches the page ([#139](https://github.com/mattlewis92/angular-resizable-element/issues/139)) ([779d961](https://github.com/mattlewis92/angular-resizable-element/commit/779d961132907e33ceef6d59330806174c0d3afa))
+
 ### [8.0.3](https://github.com/mattlewis92/angular-resizable-element/compare/v8.0.2...v8.0.3) (2026-03-12)
 
 
