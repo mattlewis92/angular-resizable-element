@@ -57,6 +57,10 @@ export class ResizeHandleDirective implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.zone.runOutsideAngular(() => {
+      this.listenOnTheHost<PointerEvent>('pointerdown').subscribe((event) => {
+        this.capturePointer(event);
+      });
+
       this.listenOnTheHost<MouseEvent>('mousedown').subscribe((event) => {
         this.onMousedown(event, event.clientX, event.clientY);
       });
@@ -133,6 +137,7 @@ export class ResizeHandleDirective implements OnInit, OnDestroy {
       clientX,
       clientY,
       edges: this.resizeEdges,
+      buttons: isTouchEvent(event) ? undefined : (event as MouseEvent).buttons,
     });
   }
 
@@ -164,6 +169,26 @@ export class ResizeHandleDirective implements OnInit, OnDestroy {
       edges: this.resizeEdges,
       event,
     });
+  }
+
+  /**
+   * Routes the rest of the drag to the handle, so a release over an iframe
+   * still reaches this document as a `mouseup` instead of going to the iframe.
+   */
+  private capturePointer(event: PointerEvent): void {
+    const element: HTMLElement = this.element.nativeElement;
+    if (
+      event.pointerType !== 'mouse' ||
+      event.button !== 0 ||
+      typeof element.setPointerCapture !== 'function'
+    ) {
+      return;
+    }
+    try {
+      element.setPointerCapture(event.pointerId);
+    } catch {
+      // A synthetic pointerdown carries no active pointer id, so it can't be captured.
+    }
   }
 
   private unsubscribeEventListeners(): void {

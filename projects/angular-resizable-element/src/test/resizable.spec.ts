@@ -802,6 +802,116 @@ describe('resizable directive', () => {
     });
   });
 
+  describe('when the mouseup never arrives', () => {
+    const lastRectangle = {
+      top: 200,
+      left: 99,
+      width: 301,
+      height: 150,
+      right: 400,
+      bottom: 350,
+    };
+
+    function startDrag(handle: Element, buttons: number) {
+      triggerDomEvent('mousedown', handle, {
+        clientX: 100,
+        clientY: 210,
+        buttons,
+      });
+      triggerDomEvent('mousemove', handle, {
+        clientX: 99,
+        clientY: 210,
+        buttons,
+      });
+    }
+
+    it('should end the resize on the first move with no button held', () => {
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle = fixture.nativeElement.querySelector('.resize-handle-left');
+      startDrag(handle, 1);
+      fixture.componentInstance.resizing.resetHistory();
+      triggerDomEvent('mousemove', handle, {
+        clientX: 50,
+        clientY: 210,
+        buttons: 0,
+      });
+      expect(fixture.componentInstance.resizeEnd).to.have.been.calledOnceWith({
+        edges: { left: -1 },
+        rectangle: lastRectangle,
+      });
+      triggerDomEvent('mousemove', handle, {
+        clientX: 40,
+        clientY: 210,
+        buttons: 0,
+      });
+      expect(fixture.componentInstance.resizing).not.to.have.been.called;
+      expect(document.body.style.cursor).to.equal('');
+    });
+
+    it('should keep resizing on moves with no button when the mousedown reported none', () => {
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle = fixture.nativeElement.querySelector('.resize-handle-left');
+      startDrag(handle, 0);
+      triggerDomEvent('mousemove', handle, {
+        clientX: 98,
+        clientY: 210,
+        buttons: 0,
+      });
+      expect(fixture.componentInstance.resizing).to.have.been.calledWith({
+        edges: { left: -2 },
+        rectangle: { ...lastRectangle, left: 98, width: 302 },
+      });
+      expect(fixture.componentInstance.resizeEnd).not.to.have.been.called;
+    });
+
+    it('should end the resize when the window loses focus', () => {
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle = fixture.nativeElement.querySelector('.resize-handle-left');
+      const hasFocus = sinon.stub(document, 'hasFocus').returns(false);
+      try {
+        startDrag(handle, 1);
+        window.dispatchEvent(new Event('blur'));
+      } finally {
+        hasFocus.restore();
+      }
+      expect(fixture.componentInstance.resizeEnd).to.have.been.calledOnceWith({
+        edges: { left: -1 },
+        rectangle: lastRectangle,
+      });
+    });
+
+    it('should keep resizing when focus moves into an iframe on the page', () => {
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle = fixture.nativeElement.querySelector('.resize-handle-left');
+      const hasFocus = sinon.stub(document, 'hasFocus').returns(true);
+      try {
+        startDrag(handle, 1);
+        window.dispatchEvent(new Event('blur'));
+      } finally {
+        hasFocus.restore();
+      }
+      expect(fixture.componentInstance.resizeEnd).not.to.have.been.called;
+    });
+
+    it('should capture the pointer on the handle so a release over an iframe still reaches the page', () => {
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle: HTMLElement = fixture.nativeElement.querySelector(
+        '.resize-handle-left',
+      );
+      const setPointerCapture = sinon.stub(handle, 'setPointerCapture');
+      handle.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          button: 0,
+          buttons: 1,
+          pointerId: 7,
+          pointerType: 'mouse',
+        }),
+      );
+      expect(setPointerCapture).to.have.been.calledOnceWith(7);
+    });
+  });
+
   it('should allow invalidating of resize events', () => {
     const fixture: ComponentFixture<TestComponent> = createComponent();
     const handle = fixture.nativeElement.querySelector('.resize-handle-left');
