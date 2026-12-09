@@ -1,4 +1,4 @@
-import { Component, ElementRef, ViewChild } from '@angular/core';
+import { Component, ElementRef, PLATFORM_ID, ViewChild } from '@angular/core';
 import {
   ResizableDirective,
   Edges,
@@ -799,6 +799,124 @@ describe('resizable directive', () => {
         right: 400,
         bottom: 350,
       },
+    });
+  });
+
+  describe('when the mouseup never arrives', () => {
+    const lastRectangle = {
+      top: 200,
+      left: 99,
+      width: 301,
+      height: 150,
+      right: 400,
+      bottom: 350,
+    };
+
+    afterEach(() => sinon.restore());
+
+    function startDrag(handle: Element, buttons: number) {
+      triggerDomEvent('mousedown', handle, {
+        clientX: 100,
+        clientY: 210,
+        buttons,
+      });
+      triggerDomEvent('mousemove', handle, {
+        clientX: 99,
+        clientY: 210,
+        buttons,
+      });
+    }
+
+    it('should end the resize on the first move with no button held', () => {
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle = fixture.nativeElement.querySelector('.resize-handle-left');
+      startDrag(handle, 1);
+      fixture.componentInstance.resizing.resetHistory();
+      triggerDomEvent('mousemove', handle, {
+        clientX: 50,
+        clientY: 210,
+        buttons: 0,
+      });
+      expect(fixture.componentInstance.resizeEnd).to.have.been.calledOnceWith({
+        edges: { left: -1 },
+        rectangle: lastRectangle,
+      });
+      triggerDomEvent('mousemove', handle, {
+        clientX: 40,
+        clientY: 210,
+        buttons: 0,
+      });
+      expect(fixture.componentInstance.resizing).not.to.have.been.called;
+      expect(document.body.style.cursor).to.equal('');
+    });
+
+    it('should keep resizing on moves with no button when no move has reported one', () => {
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle = fixture.nativeElement.querySelector('.resize-handle-left');
+      startDrag(handle, 0);
+      triggerDomEvent('mousemove', handle, {
+        clientX: 98,
+        clientY: 210,
+        buttons: 0,
+      });
+      expect(fixture.componentInstance.resizing).to.have.been.calledWith({
+        edges: { left: -2 },
+        rectangle: { ...lastRectangle, left: 98, width: 302 },
+      });
+      expect(fixture.componentInstance.resizeEnd).not.to.have.been.called;
+    });
+
+    it('should keep resizing when only the mousedown reported a button, as CDP input without buttons on moves does', () => {
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle = fixture.nativeElement.querySelector('.resize-handle-left');
+      triggerDomEvent('mousedown', handle, {
+        clientX: 100,
+        clientY: 210,
+        buttons: 1,
+      });
+      triggerDomEvent('mousemove', handle, {
+        clientX: 99,
+        clientY: 210,
+        buttons: 0,
+      });
+      expect(fixture.componentInstance.resizing).to.have.been.calledWith({
+        edges: { left: -1 },
+        rectangle: lastRectangle,
+      });
+      expect(fixture.componentInstance.resizeEnd).not.to.have.been.called;
+    });
+
+    it('should end the resize when the window loses focus', () => {
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle = fixture.nativeElement.querySelector('.resize-handle-left');
+      sinon.stub(document, 'hasFocus').returns(false);
+      startDrag(handle, 1);
+      window.dispatchEvent(new Event('blur'));
+      expect(fixture.componentInstance.resizeEnd).to.have.been.calledOnceWith({
+        edges: { left: -1 },
+        rectangle: lastRectangle,
+      });
+    });
+
+    it('should keep resizing when focus moves into an iframe on the page', () => {
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle = fixture.nativeElement.querySelector('.resize-handle-left');
+      sinon.stub(document, 'hasFocus').returns(true);
+      startDrag(handle, 1);
+      window.dispatchEvent(new Event('blur'));
+      expect(fixture.componentInstance.resizeEnd).not.to.have.been.called;
+    });
+
+    it('should not listen for window blur outside the browser', () => {
+      TestBed.overrideProvider(PLATFORM_ID, { useValue: 'server' });
+      const fixture: ComponentFixture<TestComponent> = createComponent();
+      const handle = fixture.nativeElement.querySelector('.resize-handle-left');
+      sinon.stub(document, 'hasFocus').returns(false);
+      startDrag(handle, 1);
+      window.dispatchEvent(new Event('blur'));
+      expect(fixture.componentInstance.resizeEnd).not.to.have.been.called;
+      triggerDomEvent('mouseup', handle, { clientX: 99, clientY: 210 });
+      expect(document.body.style.cursor).to.equal('');
     });
   });
 
