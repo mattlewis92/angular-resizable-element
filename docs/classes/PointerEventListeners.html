@@ -151,6 +151,10 @@
                                     <span class="modifier">Public</span>
                                 <a href="#pointerUp" >pointerUp</a>
                             </li>
+                            <li>
+                                    <span class="modifier">Public</span>
+                                <a href="#windowBlur" >windowBlur</a>
+                            </li>
                         </ul>
                     </td>
                 </tr>
@@ -190,7 +194,7 @@
                 </tr>
                         <tr>
                             <td class="col-md-4">
-                                <div class="io-line">Defined in <a href="" data-line="702" class="link-to-prism">projects/angular-resizable-element/src/lib/resizable.directive.ts:702</a></div>
+                                <div class="io-line">Defined in <a href="" data-line="744" class="link-to-prism">projects/angular-resizable-element/src/lib/resizable.directive.ts:744</a></div>
                             </td>
                         </tr>
 
@@ -265,7 +269,7 @@
                 </tr>
                     <tr>
                         <td class="col-md-4">
-                                <div class="io-line">Defined in <a href="" data-line="683" class="link-to-prism">projects/angular-resizable-element/src/lib/resizable.directive.ts:683</a></div>
+                                <div class="io-line">Defined in <a href="" data-line="723" class="link-to-prism">projects/angular-resizable-element/src/lib/resizable.directive.ts:723</a></div>
                         </td>
                     </tr>
 
@@ -292,7 +296,7 @@
                 </tr>
                     <tr>
                         <td class="col-md-4">
-                                <div class="io-line">Defined in <a href="" data-line="685" class="link-to-prism">projects/angular-resizable-element/src/lib/resizable.directive.ts:685</a></div>
+                                <div class="io-line">Defined in <a href="" data-line="725" class="link-to-prism">projects/angular-resizable-element/src/lib/resizable.directive.ts:725</a></div>
                         </td>
                     </tr>
 
@@ -319,7 +323,34 @@
                 </tr>
                     <tr>
                         <td class="col-md-4">
-                                <div class="io-line">Defined in <a href="" data-line="687" class="link-to-prism">projects/angular-resizable-element/src/lib/resizable.directive.ts:687</a></div>
+                                <div class="io-line">Defined in <a href="" data-line="727" class="link-to-prism">projects/angular-resizable-element/src/lib/resizable.directive.ts:727</a></div>
+                        </td>
+                    </tr>
+
+
+        </tbody>
+    </table>
+    <table class="table table-sm table-bordered">
+        <tbody>
+            <tr>
+                <td class="col-md-4">
+                    <a name="windowBlur"></a>
+                    <span class="name">
+                            <span class="modifier">Public</span>
+                        <span ><b>windowBlur</b></span>
+                        <a href="#windowBlur"><span class="icon ion-ios-link"></span></a>
+                    </span>
+                </td>
+            </tr>
+                <tr>
+                    <td class="col-md-4">
+                        <i>Type : </i>    <code>Observable&lt;Event&gt;</code>
+
+                    </td>
+                </tr>
+                    <tr>
+                        <td class="col-md-4">
+                                <div class="io-line">Defined in <a href="" data-line="729" class="link-to-prism">projects/angular-resizable-element/src/lib/resizable.directive.ts:729</a></div>
                         </td>
                     </tr>
 
@@ -355,8 +386,8 @@
 
                     <tr>
                         <td class="col-md-4">
-                            <div class="io-line">Defined in <a href="" data-line="691"
-                                    class="link-to-prism">projects/angular-resizable-element/src/lib/resizable.directive.ts:691</a></div>
+                            <div class="io-line">Defined in <a href="" data-line="733"
+                                    class="link-to-prism">projects/angular-resizable-element/src/lib/resizable.directive.ts:733</a></div>
                         </td>
                     </tr>
 
@@ -439,7 +470,7 @@
   RendererFactory2,
 } from &#x27;@angular/core&#x27;;
 import { DOCUMENT, isPlatformBrowser } from &#x27;@angular/common&#x27;;
-import { Subject, Observable, Observer, merge } from &#x27;rxjs&#x27;;
+import { EMPTY, Subject, Observable, Observer, merge } from &#x27;rxjs&#x27;;
 import {
   map,
   mergeMap,
@@ -767,14 +798,47 @@ export class ResizableDirective implements OnInit, OnDestroy {
       share(),
     );
 
-    const mouseup$ &#x3D; merge(this.pointerEventListeners.pointerUp, this.mouseup);
-
     let currentResize: {
       edges: Edges;
       startingRect: BoundingRectangle;
       currentRect: BoundingRectangle;
       clonedNode?: HTMLElement;
+      sawButtonHeld: boolean;
     } | null;
+
+    // A mouseup can go missing: a trackpad lift the browser never reports, or
+    // a release outside the window. Without these the drag stays live and
+    // keeps resizing on every later move. Subscribed for the directive&#x27;s
+    // lifetime, not per drag, so a buttonless move ends the drag before the
+    // drag&#x27;s own move subscription can apply it as a resize.
+    const releasedWithoutMouseup$ &#x3D; merge(
+      mousemove$.pipe(filter(({ event }) &#x3D;&gt; isButtonlessMoveAfterHeld(event))),
+      this.windowBlur().pipe(
+        // Focus moving into an iframe blurs the window but keeps this document focused.
+        filter(() &#x3D;&gt; !!currentResize &amp;&amp; !this.document.hasFocus()),
+      ),
+    ).pipe(share());
+
+    // Only after a move in this drag reported a held button: synthetic events
+    // and automation that leave &#x60;buttons&#x60; at 0 on every move keep resizing.
+    function isButtonlessMoveAfterHeld(
+      event: MouseEvent | TouchEvent,
+    ): boolean {
+      if (!currentResize || isTouchEvent(event)) {
+        return false;
+      }
+      if ((event as MouseEvent).buttons !&#x3D;&#x3D; 0) {
+        currentResize.sawButtonHeld &#x3D; true;
+        return false;
+      }
+      return currentResize.sawButtonHeld;
+    }
+
+    const mouseup$ &#x3D; merge(
+      this.pointerEventListeners.pointerUp,
+      this.mouseup,
+      releasedWithoutMouseup$,
+    );
 
     const removeGhostElement &#x3D; () &#x3D;&gt; {
       if (currentResize &amp;&amp; currentResize.clonedNode) {
@@ -991,6 +1055,7 @@ export class ResizableDirective implements OnInit, OnDestroy {
           edges,
           startingRect,
           currentRect: startingRect,
+          sawButtonHeld: false,
         };
         const resizeCursors &#x3D; getResizeCursors();
         const cursor &#x3D; getResizeCursor(currentResize.edges, resizeCursors);
@@ -1096,6 +1161,12 @@ export class ResizableDirective implements OnInit, OnDestroy {
     this.destroy$.next();
   }
 
+  private windowBlur(): Observable&lt;Event&gt; {
+    return isPlatformBrowser(this.platformId)
+      ? this.pointerEventListeners.windowBlur
+      : EMPTY;
+  }
+
   private setElementClass(elm: ElementRef, name: string, add: boolean): void {
     if (add) {
       this.renderer.addClass(elm.nativeElement, name);
@@ -1111,6 +1182,8 @@ class PointerEventListeners {
   public pointerMove: Observable&lt;PointerEventCoordinate&gt;;
 
   public pointerUp: Observable&lt;PointerEventCoordinate&gt;;
+
+  public windowBlur: Observable&lt;Event&gt;;
 
   private static instance: PointerEventListeners;
 
@@ -1128,6 +1201,14 @@ class PointerEventListeners {
   }
 
   constructor(renderer: Renderer2, zone: NgZone) {
+    this.windowBlur &#x3D; new Observable&lt;Event&gt;((observer) &#x3D;&gt;
+      zone.runOutsideAngular(() &#x3D;&gt;
+        renderer.listen(&#x27;window&#x27;, &#x27;blur&#x27;, (event: Event) &#x3D;&gt;
+          observer.next(event),
+        ),
+      ),
+    ).pipe(share());
+
     this.pointerDown &#x3D; new Observable(
       (observer: Observer&lt;PointerEventCoordinate&gt;) &#x3D;&gt; {
         let unsubscribeMouseDown: () &#x3D;&gt; void;
